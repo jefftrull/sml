@@ -159,6 +159,16 @@ template <class, class>
 struct is_same : false_type {};
 template <class T>
 struct is_same<T, T> : true_type {};
+template<class A, class B>
+constexpr bool is_same_v = is_same<A, B>::value;
+template<class L, class T>
+struct contains;
+template<class... Ts, class T>
+struct contains<aux::type_list<Ts...>, T> {
+  static constexpr bool value = (is_same<Ts, T>::value ||...);
+};
+template<class L, class T>
+constexpr bool contains_v = contains<L, T>::value;
 template <class T, class U>
 #if defined(_MSC_VER) && !defined(__clang__)
 struct is_base_of : integral_constant<bool, __is_base_of(T, U)> {
@@ -166,6 +176,8 @@ struct is_base_of : integral_constant<bool, __is_base_of(T, U)> {
 #else
 using is_base_of = integral_constant<bool, __is_base_of(T, U)>;
 #endif
+template<class T, class U>
+constexpr bool is_base_of_v = is_base_of<T, U>::value;
 template <class T, class... TArgs>
 decltype(T(declval<TArgs>()...), true_type{}) test_is_constructible(int);
 template <class, class...>
@@ -1312,7 +1324,15 @@ struct transitions_sub<sm<Tsm>, T, Ts...> {
   }
   template <class TEvent, class SM, class TDeps, class TSubs>
   constexpr static bool execute_impl(const TEvent &event, SM &sm, TDeps &deps, TSubs &subs, typename SM::state_t &current_state) {
-    const auto handled = sub_sm<sm_impl<Tsm>>::get(&subs).process_event(event, deps, subs);
+    const auto handled =
+      [&](){
+        if constexpr (aux::contains_v<typename sm_impl<Tsm>::events_t, TEvent> ||
+                      aux::is_base_of_v<back::internal_event, TEvent>) {
+          return sub_sm<sm_impl<Tsm>>::get(&subs).process_event(event, deps, subs);
+        } else {
+          return false;
+        }
+      }();
     return handled ? handled : transitions<T, Ts...>::execute(event, sm, deps, subs, current_state);
   }
   template <class _, class TEvent, class SM, class TDeps, class TSubs>
@@ -1334,7 +1354,12 @@ template <class Tsm>
 struct transitions_sub<sm<Tsm>> {
   template <class TEvent, class SM, class TDeps, class TSubs>
   constexpr static bool execute(const TEvent &event, SM &, TDeps &deps, TSubs &subs, typename SM::state_t &) {
-    return sub_sm<sm_impl<Tsm>>::get(&subs).process_event(event, deps, subs);
+    if constexpr (aux::contains_v<typename sm_impl<Tsm>::events_t, TEvent> ||
+                  aux::is_base_of_v<back::internal_event, TEvent>) {
+      return sub_sm<sm_impl<Tsm>>::get(&subs).process_event(event, deps, subs);
+    } else {
+      return false;
+    }
   }
   template <class, class SM, class TDeps, class TSubs>
   constexpr static bool execute(const anonymous &, SM &, TDeps &deps, TSubs &subs, typename SM::state_t &) {
